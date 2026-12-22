@@ -30,7 +30,15 @@ signed Redirect requests and return a signed encrypted POST to /login/saml/acs.
 Send keycloakId from the immutable user ID and groups as full paths. The SP
 requires a pending one-time request and matching browser cookie. GET /login
 starts sign-in. Use /login?disableAutoLogin=true for local recovery.
-Grafana logout ends the Grafana session only. Terminate IdP sessions separately.
+Configure the IdP's POST and Redirect logout URLs as /login/saml/slo on
+the Grafana origin. Use a signed SOAP backchannel at /login/saml/soap on
+the first SCIM target's private origin. Disable front-channel propagation.
+Require signatures in both directions and include a NameID and SessionIndex
+in each assertion. The Keycloak username NameID uses the unspecified format.
+Grafana stores these links using the native encrypted external session
+store. A signed logout revokes only tokens matching both fields. Sign out
+sessions created by earlier builds before switching over. Local logins
+remain independent. Browser transactions expire in five minutes.
 
 Route port 8789 only from the trusted provisioner. Use an isolated private
 network or add transport encryption for traffic crossing an untrusted network.

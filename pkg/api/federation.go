@@ -36,7 +36,7 @@ func (hs *HTTPServer) boundUser(ctx context.Context, ref federation.Ref) (*user.
 	}
 	return u, nil
 }
-func (hs *HTTPServer) federatedLogin(w http.ResponseWriter, r *http.Request, ref federation.Ref, p federation.Profile) error {
+func (hs *HTTPServer) federatedLogin(w http.ResponseWriter, r *http.Request, ref federation.Ref, p federation.Profile, session federation.Session) error {
 	ctx := identity.WithServiceIdentityContext(r.Context(), 1)
 	u, e := hs.boundUser(ctx, ref)
 	if e != nil || u.IsDisabled || !strings.EqualFold(u.Login, p.Login) || u.OrgID != 1 {
@@ -46,8 +46,13 @@ func (hs *HTTPServer) federatedLogin(w http.ResponseWriter, r *http.Request, ref
 	if e != nil || len(orgs) != 1 || orgs[0].OrgID != 1 || string(orgs[0].Role) != p.Role {
 		return errMismatch
 	}
+	info, e := hs.authInfoService.GetAuthInfo(ctx, &login.GetAuthInfoQuery{UserId: u.ID, AuthModule: login.SAMLAuthModule})
+	if e != nil || info == nil || info.UserId != u.ID || info.AuthModule != login.SAMLAuthModule {
+		return errMismatch
+	}
+	external := &auth.ExternalSession{UserID: u.ID, UserAuthID: info.Id, AuthModule: login.SAMLAuthModule, NameID: session.Name, SessionID: session.Index}
 	ip, _ := network.GetIPFromAddress(r.RemoteAddr)
-	token, e := hs.AuthTokenService.CreateToken(ctx, &auth.CreateTokenCommand{User: u, ClientIP: ip, UserAgent: r.UserAgent()})
+	token, e := hs.AuthTokenService.CreateToken(ctx, &auth.CreateTokenCommand{User: u, ExternalSession: external, ClientIP: ip, UserAgent: r.UserAgent()})
 	if e != nil {
 		return e
 	}
@@ -201,4 +206,53 @@ func (hs *HTTPServer) applyDirectory(ctx context.Context, old, next federation.P
 		delete(b.Users, id)
 	}
 	return nil
+}
+
+// Revoke each local token linked to this one SAML session. Rotation preserves
+// ExternalSessionId. Other devices and non-SAML logins stay signed in.
+func (hs *HTTPServer) revokeFederatedSession(ctx context.Context, session federation.Session) error {
+	ctx = identity.WithServiceIdentityContext(ctx, 1)
+	if session.Index == "" || session.Name == "" {
+		return errMismatch
+	}
+	matches, err := hs.AuthTokenService.FindExternalSessions(ctx, &auth.ListExternalSessionQuery{NameID: session.Name, SessionID: session.Index})
+	if err != nil {
+		return err
+	}
+	for _, m := range matches {
+		if m.AuthModule != login.SAMLAuthModule || m.NameID != session.Name || m.SessionID != session.Index || m.UserID <= 1 {
+			continue
+		}
+		token, err := hs.AuthTokenService.GetTokenByExternalSessionID(ctx, m.ID)
+		if errors.Is(err, auth.ErrUserTokenNotFound) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if token.UserId != m.UserID || token.ExternalSessionId != m.ID {
+			return errMismatch
+		}
+		if err = hs.AuthTokenService.RevokeToken(ctx, token, false); err != nil && !errors.Is(err, auth.ErrUserTokenNotFound) {
+			return err
+		}
+	}
+	return nil
+}
+
+func (hs *HTTPServer) federatedSession(ctx context.Context, token *auth.UserToken) (*federation.Session, error) {
+	if hs.federation == nil || token == nil || token.ExternalSessionId == 0 {
+		return nil, nil
+	}
+	external, err := hs.AuthTokenService.GetExternalSession(ctx, token.ExternalSessionId)
+	if err != nil {
+		return nil, err
+	}
+	if external.UserID != token.UserId || external.ID != token.ExternalSessionId {
+		return nil, errMismatch
+	}
+	if external.AuthModule != login.SAMLAuthModule {
+		return nil, nil
+	}
+	return &federation.Session{Name: external.NameID, Index: external.SessionID}, nil
 }

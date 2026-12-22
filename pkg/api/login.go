@@ -310,6 +310,8 @@ func (hs *HTTPServer) Logout(c *contextmodel.ReqContext) {
 		}
 	}
 
+	// Read the encrypted SAML link before the normal logout deletes it.
+	linked, linkErr := hs.federatedSession(c.Req.Context(), c.UserToken)
 	redirect, err := hs.authnService.Logout(c.Req.Context(), c.SignedInUser, c.UserToken)
 	authn.DeleteSessionCookie(c.Resp, hs.Cfg)
 
@@ -320,6 +322,19 @@ func (hs *HTTPServer) Logout(c *contextmodel.ReqContext) {
 	}
 
 	hs.log.Info("Successful Logout", "id", c.GetID())
+	if linkErr != nil {
+		http.Error(c.Resp, "Local logout complete. Sign out at Keycloak.", 502)
+		return
+	}
+	if linked != nil {
+		// The IdP may skip its initiating client. Revoke sibling tokens too.
+		revokeErr := hs.revokeFederatedSession(c.Req.Context(), *linked)
+		if revokeErr != nil {
+			hs.log.Error("Unable to revoke linked Grafana sessions")
+		}
+		hs.federation.Logout(c.Resp, c.Req, *linked)
+		return
+	}
 	if hs.federation != nil {
 		c.Redirect(hs.Cfg.AppSubURL + "/login?disableAutoLogin=true")
 		return

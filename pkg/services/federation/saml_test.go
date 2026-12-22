@@ -1,6 +1,7 @@
 package federation
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -43,7 +44,7 @@ func TestSignedEncryptedLogin(t *testing.T) {
 	origin := "https://dashboard.example.org"
 	issuer, _ := url.Parse("https://id.example.org/realms/test")
 	key, crt := testKey(t)
-	idp := saml.IdentityProvider{Key: key, Signer: key, Certificate: crt, MetadataURL: *issuer, SSOURL: *issuer.JoinPath("protocol/saml"), SignatureMethod: dsig.RSASHA256SignatureMethod}
+	idp := saml.IdentityProvider{Key: key, Signer: key, Certificate: crt, MetadataURL: *issuer, LogoutURL: *issuer.JoinPath("protocol/saml"), SSOURL: *issuer.JoinPath("protocol/saml"), SignatureMethod: dsig.RSASHA256SignatureMethod}
 	enc := xmlenc.OAEP()
 	enc.BlockCipher = xmlenc.AES256GCM
 	enc.DigestMethod = xmlenc.SHA256
@@ -72,9 +73,9 @@ func TestSignedEncryptedLogin(t *testing.T) {
 	}
 	srv := Server{store: st, sp: sp, pending: map[string]request{}}
 	calls := 0
-	h := srv.Browser(http.NotFoundHandler(), func(_ http.ResponseWriter, _ *http.Request, r Ref, p Profile) error {
+	h := srv.Browser(http.NotFoundHandler(), func(_ http.ResponseWriter, _ *http.Request, r Ref, p Profile, session Session) error {
 		calls++
-		if r.ID != 42 || p.Role != "Viewer" || p.Login != "from-scim" {
+		if session.Index != "sample" || session.Name != "untrusted-login-name" || r.ID != 42 || p.Role != "Viewer" || p.Login != "from-scim" {
 			t.Error("wrong identity")
 		}
 		return nil
@@ -124,5 +125,80 @@ func TestSignedEncryptedLogin(t *testing.T) {
 	}
 	if calls != 1 {
 		t.Fatal("replay")
+	}
+	// Generate signed IdP fixtures using the matching private key.
+	signer := *sp
+	signer.EntityID = issuer.String()
+	signer.Key, signer.Certificate = key, crt
+	rawXML := func(element *etree.Element) string {
+		doc := etree.NewDocument()
+		doc.SetRoot(element)
+		b, e := doc.WriteToString()
+		if e != nil {
+			t.Fatal(e)
+		}
+		return b
+	}
+	for _, match := range []bool{false, true} {
+		out := httptest.NewRecorder()
+		srv.Logout(out, httptest.NewRequest("GET", origin+"/logout", nil), Session{"sample-user", "session-1"})
+		u, e := out.Result().Location()
+		if e != nil || u.Query().Get("Signature") == "" || u.Query().Get("SAMLRequest") == "" || u.Host != issuer.Host {
+			t.Fatal("invalid logout redirect")
+		}
+		relay := u.Query().Get("RelayState")
+		requestID := srv.pending["logout:"+relay].ID
+		if !match {
+			requestID = "wrong"
+		}
+		answer, e := signer.MakeLogoutResponse(sp.SloURL.String(), requestID)
+		if e != nil {
+			t.Fatal(e)
+		}
+		form := url.Values{"SAMLResponse": {base64.StdEncoding.EncodeToString([]byte(rawXML(answer.Element())))}, "RelayState": {relay}}
+		callback := func(withCookie bool) int {
+			r := httptest.NewRequest("POST", sp.SloURL.String(), strings.NewReader(form.Encode()))
+			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			if withCookie {
+				r.AddCookie(out.Result().Cookies()[0])
+			}
+			response := httptest.NewRecorder()
+			h.ServeHTTP(response, r)
+			return response.Code
+		}
+		expected := 403
+		if match {
+			expected = 200
+		}
+		if callback(false) != 400 || callback(true) != expected || callback(true) != 400 {
+			t.Fatal("logout correlation, session binding or replay")
+		}
+	}
+	var ended []Session
+	backend, err := internal(sp, "http://private/scim/v2", http.NotFoundHandler(), func(_ context.Context, s Session) error { ended = append(ended, s); return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	const dest = "http://private/login/saml/soap"
+	logout, err := signer.MakeLogoutRequest(dest, "sample-user", saml.WithSessionIndex("session-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	send := func(body string) int {
+		r := httptest.NewRequest("POST", dest, strings.NewReader(`<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body>`+body+`</s:Body></s:Envelope>`))
+		r.Header.Set("Content-Type", "text/xml; charset=utf-8")
+		out := httptest.NewRecorder()
+		backend.ServeHTTP(out, r)
+		if out.Code == 200 && (!strings.Contains(out.Body.String(), logout.ID) || !strings.Contains(out.Body.String(), "SignatureValue")) {
+			t.Fatal("missing signed response")
+		}
+		return out.Code
+	}
+	xmlRequest := rawXML(logout.Element())
+	if send(strings.ReplaceAll(xmlRequest, "session-1", "session-2")) == 200 || send(xmlRequest) != 200 || send(xmlRequest) == 200 {
+		t.Fatal("SOAP request validation or replay")
+	}
+	if len(ended) != 1 || ended[0] != (Session{"sample-user", "session-1"}) {
+		t.Fatal("unexpected session revoked")
 	}
 }

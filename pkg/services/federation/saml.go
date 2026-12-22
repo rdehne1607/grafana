@@ -62,14 +62,17 @@ func newSP(c Config) (*saml.ServiceProvider, error) {
 	}
 	md := origin.JoinPath("login/saml/metadata")
 	sp := &saml.ServiceProvider{Key: priv, Certificate: crt, EntityID: md.String(), MetadataURL: *md, AcsURL: *origin.JoinPath("login/saml/acs"), IDPMetadata: &metadata, SignatureMethod: dsig.RSASHA256SignatureMethod, AuthnNameIDFormat: saml.UnspecifiedNameIDFormat}
+	sp.SloURL = *origin.JoinPath("login/saml/slo")
+	sp.LogoutBindings = []string{saml.HTTPPostBinding, saml.HTTPRedirectBinding}
+	sp.ReplayCache = &replayCache{}
 	dest := sp.GetSSOBindingLocation(saml.HTTPRedirectBinding)
 	u, e := url.Parse(dest)
-	if e != nil || u.Scheme != "https" || dest != c.Issuer+"/protocol/saml" {
+	if e != nil || u.Scheme != "https" || sp.GetSLOBindingLocation(saml.HTTPRedirectBinding) != dest || dest != c.Issuer+"/protocol/saml" {
 		return nil, errors.New("unexpected Keycloak binding")
 	}
 	return sp, nil
 }
-func Start(ctx context.Context, file, root string, db Database, kv KV, apply Apply) (*Server, error) {
+func Start(ctx context.Context, file, root string, db Database, kv KV, apply Apply, revoke Revoke) (*Server, error) {
 	var cfg Config
 	raw, e := os.ReadFile(file)
 	if e != nil || json.Unmarshal(raw, &cfg) != nil || cfg.Origin+"/" != root {
@@ -85,6 +88,10 @@ func Start(ctx context.Context, file, root string, db Database, kv KV, apply App
 		return nil, e
 	}
 	if _, e = store.load(ctx); e != nil {
+		return nil, e
+	}
+	h, e = internal(sp, cfg.Targets[0].BaseURL, h, revoke)
+	if e != nil {
 		return nil, e
 	}
 	listener, e := net.Listen("tcp", ":8789")
@@ -113,6 +120,15 @@ func (s *Server) Begin(w http.ResponseWriter, r *http.Request, dest string) {
 		http.Error(w, "SAML redirect unavailable", 503)
 		return
 	}
+	if !s.remember(state, request{req.ID, secret, dest, time.Now().Add(5 * time.Minute)}) {
+		http.Error(w, "Try again later", 429)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: cookie, Value: secret, Path: "/", MaxAge: 300, Secure: true, HttpOnly: true, SameSite: http.SameSiteNoneMode})
+	w.Header().Set("Cache-Control", "no-store")
+	http.Redirect(w, r, u.String(), 302)
+}
+func (s *Server) remember(state string, req request) bool {
 	s.lock.Lock()
 	defer s.lock.Unlock()
 	now := time.Now()
@@ -122,13 +138,10 @@ func (s *Server) Begin(w http.ResponseWriter, r *http.Request, dest string) {
 		}
 	}
 	if len(s.pending) >= 1024 {
-		http.Error(w, "Try again later", 429)
-		return
+		return false
 	}
-	s.pending[state] = request{req.ID, secret, dest, now.Add(5 * time.Minute)}
-	http.SetCookie(w, &http.Cookie{Name: cookie, Value: secret, Path: "/", MaxAge: 300, Secure: true, HttpOnly: true, SameSite: http.SameSiteNoneMode})
-	w.Header().Set("Cache-Control", "no-store")
-	http.Redirect(w, r, u.String(), 302)
+	s.pending[state] = req
+	return true
 }
 func (s *Server) consume(state, secret string) (request, bool) {
 	s.lock.Lock()
@@ -170,9 +183,11 @@ func subject(a *saml.Assertion, sp *saml.ServiceProvider, reqID string) (string,
 
 // Only the browser SP endpoints are served on Grafana's main port. The SCIM
 // listener has its own service and ingress policy and is never mounted here.
-func (s *Server) Browser(next http.Handler, login func(http.ResponseWriter, *http.Request, Ref, Profile) error) http.Handler {
+func (s *Server) Browser(next http.Handler, login func(http.ResponseWriter, *http.Request, Ref, Profile, Session) error) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/", next)
+	mux.HandleFunc("POST /login/saml/slo", s.finishLogout)
+	mux.HandleFunc("GET /login/saml/slo", s.finishLogout)
 	mux.HandleFunc("GET /login/saml/metadata", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/samlmetadata+xml")
 		_ = xml.NewEncoder(w).Encode(s.sp.Metadata())
@@ -203,7 +218,12 @@ func (s *Server) Browser(next http.Handler, login func(http.ResponseWriter, *htt
 			http.Error(w, "Missing or invalid SAML identity", 403)
 			return
 		}
-		e = s.store.authorize(r.Context(), id, groups, func(ref Ref, p Profile) error { return login(w, r, ref, p) })
+		if assertion.Subject.NameID == nil || assertion.Subject.NameID.Value == "" || len(assertion.AuthnStatements) != 1 || assertion.AuthnStatements[0].SessionIndex == "" {
+			http.Error(w, "Missing SAML session", 403)
+			return
+		}
+		session := Session{Name: assertion.Subject.NameID.Value, Index: assertion.AuthnStatements[0].SessionIndex}
+		e = s.store.authorize(r.Context(), id, groups, func(ref Ref, p Profile) error { return login(w, r, ref, p, session) })
 		if e != nil {
 			http.Error(w, "Grafana access requires an active provisioned account and a matching Keycloak group.", 403)
 			return

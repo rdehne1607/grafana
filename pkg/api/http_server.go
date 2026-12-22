@@ -475,7 +475,7 @@ func (hs *HTTPServer) Run(ctx context.Context) error {
 	defer endWatches()
 	var handler http.Handler = hs.web
 	if path := os.Getenv("OSS_FEDERATION_CONFIG"); path != "" {
-		service, err := federation.Start(ctx, path, hs.Cfg.AppURL, hs.SQLStore, hs.kvStore, hs.applyDirectory)
+		service, err := federation.Start(ctx, path, hs.Cfg.AppURL, hs.SQLStore, hs.kvStore, hs.applyDirectory, hs.revokeFederatedSession)
 		if err != nil {
 			return err
 		}
