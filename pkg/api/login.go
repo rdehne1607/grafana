@@ -129,6 +129,16 @@ func (hs *HTTPServer) LoginView(c *contextmodel.ReqContext) {
 		return
 	}
 
+	if !c.IsSignedIn && hs.federation != nil {
+		dest := hs.GetRedirectURL(c)
+		if v := c.Req.URL.Query().Get("redirectTo"); v != "" {
+			if safe, err := hs.ValidateRedirectTo(v); err == nil {
+				dest = safe
+			}
+		}
+		hs.federation.Begin(c.Resp, c.Req, dest)
+		return
+	}
 	// If user is not authenticated try auto-login
 	if !c.IsSignedIn && hs.tryAutoLogin(c) {
 		return
@@ -310,6 +320,10 @@ func (hs *HTTPServer) Logout(c *contextmodel.ReqContext) {
 	}
 
 	hs.log.Info("Successful Logout", "id", c.GetID())
+	if hs.federation != nil {
+		c.Redirect(hs.Cfg.AppSubURL + "/login?disableAutoLogin=true")
+		return
+	}
 	c.Redirect(redirect.URL)
 }
 
@@ -374,7 +388,7 @@ func (hs *HTTPServer) redirectURLWithErrorCookie(c *contextmodel.ReqContext, err
 }
 
 func (hs *HTTPServer) samlEnabled(ctx context.Context) bool {
-	return hs.authnService.IsClientEnabled(ctx, authn.ClientSAML)
+	return hs.federation != nil || hs.authnService.IsClientEnabled(ctx, authn.ClientSAML)
 }
 
 func (hs *HTTPServer) samlName(ctx context.Context) string {
@@ -520,7 +534,7 @@ func (hs *HTTPServer) isGrafanaAdminExternallySynced(ctx context.Context, cfg *s
 func (hs *HTTPServer) isProviderEnabled(ctx context.Context, cfg *setting.Cfg, authModule string) bool {
 	switch authModule {
 	case loginservice.SAMLAuthModule:
-		return hs.authnService.IsClientEnabled(ctx, authn.ClientSAML)
+		return hs.federation != nil || hs.authnService.IsClientEnabled(ctx, authn.ClientSAML)
 	case loginservice.LDAPAuthModule:
 		return cfg.LDAPAuthEnabled
 	case loginservice.JWTModule:

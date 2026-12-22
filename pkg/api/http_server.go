@@ -72,6 +72,7 @@ import (
 	"github.com/grafana/grafana/pkg/services/diagnostics"
 	"github.com/grafana/grafana/pkg/services/encryption"
 	"github.com/grafana/grafana/pkg/services/featuremgmt"
+	"github.com/grafana/grafana/pkg/services/federation"
 	"github.com/grafana/grafana/pkg/services/folder"
 	"github.com/grafana/grafana/pkg/services/hooks"
 	"github.com/grafana/grafana/pkg/services/libraryelements"
@@ -122,6 +123,7 @@ import (
 )
 
 type HTTPServer struct {
+	federation       *federation.Server
 	log              log.Logger
 	web              *web.Mux
 	context          context.Context
@@ -197,6 +199,7 @@ type HTTPServer struct {
 	preferenceK8sHandler         *prefapi.K8sHandler
 	Csrf                         csrf.Service
 	folderPermissionsService     accesscontrol.FolderPermissionsService
+	teamPermissionsService       accesscontrol.TeamPermissionsService
 	dashboardPermissionsService  accesscontrol.DashboardPermissionsService
 	dashboardVersionService      dashver.Service
 	PublicDashboardsApi          *publicdashboards.Api
@@ -271,6 +274,7 @@ func ProvideHTTPServer(opts ServerOptions, cfg *setting.Cfg, routeRegister routi
 	preferenceK8sHandler *prefapi.K8sHandler,
 	annotationMigrationProxy *annotationsapi.MigrationProxy,
 	folderPermissionsService accesscontrol.FolderPermissionsService,
+	teamPermissionsService accesscontrol.TeamPermissionsService,
 	dashboardPermissionsService accesscontrol.DashboardPermissionsService, dashboardVersionService dashver.Service,
 	starService star.Service, csrfService csrf.Service,
 	apiKeyService apikey.Service, kvStore kvstore.KVStore, usageStats usagestats.Service,
@@ -363,6 +367,7 @@ func ProvideHTTPServer(opts ServerOptions, cfg *setting.Cfg, routeRegister routi
 		preferenceK8sHandler:         preferenceK8sHandler,
 		Csrf:                         csrfService,
 		folderPermissionsService:     folderPermissionsService,
+		teamPermissionsService:       teamPermissionsService,
 		dashboardPermissionsService:  dashboardPermissionsService,
 		dashboardVersionService:      dashboardVersionService,
 		starService:                  starService,
@@ -468,9 +473,19 @@ func (hs *HTTPServer) Run(ctx context.Context) error {
 	host := strings.TrimSuffix(strings.TrimPrefix(hs.Cfg.HTTPAddr, "["), "]")
 	watchesCtx, endWatches := context.WithCancel(context.Background())
 	defer endWatches()
+	var handler http.Handler = hs.web
+	if path := os.Getenv("OSS_FEDERATION_CONFIG"); path != "" {
+		service, err := federation.Start(ctx, path, hs.Cfg.AppURL, hs.SQLStore, hs.kvStore, hs.applyDirectory)
+		if err != nil {
+			return err
+		}
+		hs.federation = service
+		defer service.Close()
+		handler = service.Browser(handler, hs.federatedLogin)
+	}
 	hs.httpSrv = &http.Server{
 		Addr:        net.JoinHostPort(host, hs.Cfg.HTTPPort),
-		Handler:     endWatchesOnShutdown(hs.web, watchesCtx),
+		Handler:     endWatchesOnShutdown(handler, watchesCtx),
 		ReadTimeout: hs.Cfg.ReadTimeout,
 	}
 
