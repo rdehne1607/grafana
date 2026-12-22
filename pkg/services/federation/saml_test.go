@@ -16,7 +16,8 @@ import (
 	"time"
 
 	"github.com/beevik/etree"
-	"github.com/grafana/saml"
+	"github.com/crewjam/saml"
+	"github.com/crewjam/saml/xmlenc"
 	dsig "github.com/russellhaering/goxmldsig"
 )
 
@@ -43,6 +44,10 @@ func TestSignedEncryptedLogin(t *testing.T) {
 	issuer, _ := url.Parse("https://id.example.org/realms/test")
 	key, crt := testKey(t)
 	idp := saml.IdentityProvider{Key: key, Signer: key, Certificate: crt, MetadataURL: *issuer, SSOURL: *issuer.JoinPath("protocol/saml"), SignatureMethod: dsig.RSASHA256SignatureMethod}
+	enc := xmlenc.OAEP()
+	enc.BlockCipher = xmlenc.AES256GCM
+	enc.DigestMethod = xmlenc.SHA256
+	idp.AssertionEncrypter = enc
 	metadata, err := xml.Marshal(idp.Metadata())
 	if err != nil {
 		t.Fatal(err)
@@ -103,7 +108,7 @@ func TestSignedEncryptedLogin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(raw), "EncryptedAssertion") {
+	if !strings.Contains(string(raw), "EncryptedAssertion") || !strings.Contains(string(raw), "xmlenc11#aes256-gcm") || !strings.Contains(string(raw), "xmlenc#sha256") {
 		t.Fatal("expected encrypted assertion")
 	}
 	for _, code := range []int{303, 400} {

@@ -17,7 +17,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/grafana/saml"
+	"github.com/crewjam/saml"
 	dsig "github.com/russellhaering/goxmldsig"
 )
 

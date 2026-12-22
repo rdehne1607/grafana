@@ -1,7 +1,7 @@
 # Native SAML and SCIM for Grafana OSS 13.4.1
 
 This fork adds an opt-in SAML service provider and a SCIM 2.0 listener to the
-OSS server. It uses the open-source Grafana SAML library and elimity-com/scim.
+OSS server. It uses the open-source crewjam SAML library and elimity-com/scim.
 The directory and PATCH handlers adapt Apache-2.0 code from the
 [Headlamp fork](https://github.com/rdehne1607/headlamp/tree/feature/native-scim/backend/pkg/provisioning).
 All normal Grafana routes and the local login work without the configuration file.
