@@ -227,7 +227,7 @@ func (s *Store) scimHandler() (http.Handler, error) {
 		ids[t.GroupID] = true
 		t.Path = "/scim/v2"
 		d := directory{groupID: t.GroupID, groupName: t.GroupName, transaction: s.transaction(t)}
-		h, err := d.handler(t)
+		h, err := d.handler(t, s.current)
 		if err != nil {
 			return nil, err
 		}

@@ -85,7 +85,7 @@ func TestManagement(t *testing.T) {
 	if !server.Allowed(ctx, manager) || server.Policy().Name != "File name" || db.projection.Users[uid].Role != "Admin" {
 		t.Fatal("reset")
 	}
-	for _, raw := range []string{`{}`, `{"private_key":"bad"}`, `{"saml_enabled":null,"auto_login":true,"display_name":"X","request_timeout_seconds":300,"scim_group_roles":{}}`} {
+	for _, raw := range []string{`{}`, `{"private_key":"bad"}`, `{"scim_bulk_max_operations":100,"saml_enabled":null,"auto_login":true,"display_name":"X","request_timeout_seconds":300,"scim_group_roles":{}}`} {
 		if _, err := decodePolicy(strings.NewReader(raw)); err == nil {
 			t.Fatal("partial or unsafe input")
 		}

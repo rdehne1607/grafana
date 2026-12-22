@@ -28,7 +28,7 @@ import (
 	"github.com/elimity-com/scim/schema"
 )
 
-func (d *directory) handler(cfg Target) (http.Handler, error) {
+func (d *directory) handler(cfg Target, policy func() Policy) (http.Handler, error) {
 	server, err := scim.NewServer(&scim.ServerArgs{
 		ServiceProviderConfig: &scim.ServiceProviderConfig{SupportPatch: true, SupportFiltering: true, MaxResults: 500,
 			AuthenticationSchemes: []scim.AuthenticationScheme{{Type: scim.AuthenticationTypeOauthBearerToken,
@@ -55,7 +55,17 @@ func (d *directory) handler(cfg Target) (http.Handler, error) {
 			http.NotFound(w, r)
 			return
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, 512<<10)
+		r.Body = http.MaxBytesReader(w, r.Body, maxSCIMBytes)
+		switch r.URL.Path {
+		case cfg.Path + "/Bulk":
+			serveBulk(w, r, cfg.BaseURL, server, policy().BulkLimit)
+			return
+		case cfg.Path + "/ServiceProviderConfig":
+			if r.Method == "GET" {
+				advertiseBulk(w, r, route, policy().BulkLimit)
+				return
+			}
+		}
 		route.ServeHTTP(w, r)
 	}), nil
 }

@@ -14,6 +14,7 @@ import (
 )
 
 type Policy struct {
+	BulkLimit int               `json:"scim_bulk_max_operations"`
 	Enabled   bool              `json:"saml_enabled"`
 	AutoLogin bool              `json:"auto_login"`
 	Name      string            `json:"display_name"`
@@ -21,7 +22,9 @@ type Policy struct {
 	Roles     map[string]string `json:"scim_group_roles"`
 }
 
-func Defaults() Policy { return Policy{true, true, "Keycloak", 300, map[string]string{}} }
+func Defaults() Policy {
+	return Policy{maxBulkOperations, true, true, "Keycloak", 300, map[string]string{}}
+}
 
 func ParseDefaults(get func(string) string) (Policy, error) {
 	p := Defaults()
@@ -33,6 +36,13 @@ func ParseDefaults(get func(string) string) (Policy, error) {
 			}
 			*field = value
 		}
+	}
+	if v := get("scim_bulk_max_operations"); v != "" {
+		n, e := strconv.Atoi(v)
+		if e != nil {
+			return Policy{}, errors.New("invalid SCIM bulk maximum")
+		}
+		p.BulkLimit = n
 	}
 	if v := get("display_name"); v != "" {
 		p.Name = v
@@ -64,7 +74,7 @@ func rank(role string) int {
 	return -1
 }
 func (p Policy) targets(pins []Target) ([]Target, error) {
-	if !validName(p.Name) || len(p.Name) > 64 || p.Timeout < 60 || p.Timeout > 600 || p.Roles == nil {
+	if p.BulkLimit < 0 || p.BulkLimit > maxBulkOperations || !validName(p.Name) || len(p.Name) > 64 || p.Timeout < 60 || p.Timeout > 600 || p.Roles == nil {
 		return nil, errors.New("invalid federation settings")
 	}
 	seen := map[string]bool{}
@@ -230,10 +240,10 @@ func decodePolicy(r io.Reader) (Policy, error) {
 	var p Policy
 	var raw map[string]json.RawMessage
 	b, err := io.ReadAll(r)
-	if err != nil || json.Unmarshal(b, &raw) != nil || len(raw) != 5 {
+	if err != nil || json.Unmarshal(b, &raw) != nil || len(raw) != 6 {
 		return p, errors.New("expected a complete policy")
 	}
-	for _, key := range []string{"saml_enabled", "auto_login", "display_name", "request_timeout_seconds", "scim_group_roles"} {
+	for _, key := range []string{"scim_bulk_max_operations", "saml_enabled", "auto_login", "display_name", "request_timeout_seconds", "scim_group_roles"} {
 		if v := raw[key]; len(v) == 0 || string(v) == "null" {
 			return p, errors.New("missing or null field")
 		}

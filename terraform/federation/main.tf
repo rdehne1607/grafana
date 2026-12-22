@@ -34,6 +34,15 @@ variable "request_timeout_seconds" {
     error_message = "Use an integer from 60 through 600."
   }
 }
+variable "scim_bulk_max_operations" {
+  type        = number
+  default     = 100
+  description = "Maximum operations per SCIM Bulk request. Zero disables bulk provisioning."
+  validation {
+    condition     = floor(var.scim_bulk_max_operations) == var.scim_bulk_max_operations && var.scim_bulk_max_operations >= 0 && var.scim_bulk_max_operations <= 100
+    error_message = "Choose an integer from 0 through 100."
+  }
+}
 variable "scim_group_roles" {
   type        = map(string)
   description = "Role limits by pinned group name. Omit a group to use its deployment maximum."
@@ -57,10 +66,11 @@ resource "restapi_object" "policy" {
   update_method  = "PUT"
   destroy_method = "DELETE"
   data = jsonencode({
-    saml_enabled            = var.saml_enabled
-    auto_login              = var.auto_login
-    display_name            = trimspace(var.display_name)
-    request_timeout_seconds = var.request_timeout_seconds
-    scim_group_roles        = var.scim_group_roles
+    saml_enabled             = var.saml_enabled
+    auto_login               = var.auto_login
+    display_name             = trimspace(var.display_name)
+    request_timeout_seconds  = var.request_timeout_seconds
+    scim_group_roles         = var.scim_group_roles
+    scim_bulk_max_operations = var.scim_bulk_max_operations
   })
 }

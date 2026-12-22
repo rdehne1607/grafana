@@ -25,6 +25,7 @@ function render(data) {
   byId('source').textContent = data.overridden ? 'Saved override' : 'File defaults';
   byId('enabled').checked = data.settings.saml_enabled;
   byId('auto').checked = data.settings.auto_login;
+  byId('bulk').value = data.settings.scim_bulk_max_operations;
   byId('timeout').value = data.settings.request_timeout_seconds;
   byId('name').value = data.settings.display_name;
   byId('reset').disabled = !data.overridden;
@@ -66,6 +67,7 @@ async function save(reset) {
     saml_enabled: byId('enabled').checked,
     auto_login: byId('auto').checked,
     display_name: byId('name').value.trim(),
+    scim_bulk_max_operations: byId('bulk').valueAsNumber,
     request_timeout_seconds: byId('timeout').valueAsNumber,
     scim_group_roles: Object.fromEntries(current.groups.filter((g) =>
       selects.get(g.name).value !== g.maximum).map((g) => [g.name, selects.get(g.name).value])),

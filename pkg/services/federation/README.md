@@ -71,6 +71,7 @@ auto_login = true
 display_name = Keycloak
 request_timeout_seconds = 300
 scim_group_roles = {}
+scim_bulk_max_operations = 100
 ```
 
 The same keys work with the GF_AUTH_FEDERATION_ environment prefix.
@@ -97,7 +98,7 @@ Restoring defaults can also restore access, so review the group limits.
 
 | Request | Behavior |
 |---|---|
-| GET /api/admin/federation | Effective five-field JSON policy and ETag |
+| GET /api/admin/federation | Effective six-field JSON policy and ETag |
 | GET /api/admin/federation/status | Policy, file defaults, endpoints, certificate expiry, group counts and limits |
 | PUT /api/admin/federation | Replace the entire policy with validated JSON |
 | DELETE /api/admin/federation | Remove the override and reapply file defaults |
@@ -107,3 +108,26 @@ application/json on PUT. To protect concurrent edits send the ETag from
 GET as If-Match. A stale edit returns HTTP 412. The browser does this
 automatically. Use one writer for automated updates. The [Terraform module](../../../terraform/federation)
 uses the same policy endpoint. Neither API returns credentials.
+
+## SCIM bulk provisioning
+
+POST a SCIM 2.0 BulkRequest to /scim/v2/Bulk on the private SCIM listener.
+Read ServiceProviderConfig.bulk first. The default is 100 operations per
+request with a 512 KiB payload ceiling. Set scim_bulk_max_operations between
+0 and 100 in the same policy. Zero disables bulk processing while retaining
+the individual endpoints. Each batch uses exactly one target token.
+
+POST creates a user or the pinned group. Include a unique bulkId per POST
+and a canonical externalId UUID in each new resource. PUT, PATCH and DELETE
+address one existing resource. Direct group members may use bulkId references
+to users created in the batch, including forward references. Nested groups
+and SCIM resource versions are unsupported. Never place real credentials
+in request examples or logs.
+
+Each operation commits independently with the same role and revocation
+checks as a single write. The response lists attempted operations in input
+order. Check each status even on HTTP 200. Unspecified or zero failOnErrors
+continues after a failure. A positive threshold stops further processing
+when reached. Reconcile partial progress before retrying. Malformed batch
+envelopes, duplicate POST identifiers and over-limit batches fail before
+any write.

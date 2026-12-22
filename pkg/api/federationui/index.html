@@ -23,7 +23,9 @@
 </div>
 <p>Signed single logout remains active in both directions. The timeout applies to new sign-in attempts.</p>
 </section>
-<section><h2>SCIM group access</h2>
+<section><h2>SCIM provisioning</h2>
+<label>Maximum operations per bulk request<input id="bulk" type="number" min="0" max="100" required></label>
+<p>Allow up to 100 operations and 512 KiB per request. Set the limit to zero to disable bulk updates. Individual changes remain available.</p>
 <p>Role changes apply to current members and end affected sessions. Disabled groups continue to receive directory updates. The highest active role wins.</p>
 <div class="table"><table>
 <thead><tr><th>Group</th><th>Members</th><th>Maximum role</th><th>Granted role</th></tr></thead>

@@ -35,10 +35,11 @@ provider "restapi" {
 }
 
 module "federation" {
-  source                  = "../"
-  saml_enabled            = true
-  auto_login              = true
-  display_name            = "Keycloak"
-  request_timeout_seconds = 300
-  scim_group_roles        = {}
+  source                   = "../"
+  saml_enabled             = true
+  auto_login               = true
+  display_name             = "Keycloak"
+  request_timeout_seconds  = 300
+  scim_group_roles         = {}
+  scim_bulk_max_operations = 100
 }
