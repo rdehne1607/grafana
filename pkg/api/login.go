@@ -129,7 +129,7 @@ func (hs *HTTPServer) LoginView(c *contextmodel.ReqContext) {
 		return
 	}
 
-	if !c.IsSignedIn && hs.federation != nil {
+	if !c.IsSignedIn && hs.federation != nil && hs.federation.Policy().Enabled && hs.federation.Policy().AutoLogin {
 		dest := hs.GetRedirectURL(c)
 		if v := c.Req.URL.Query().Get("redirectTo"); v != "" {
 			if safe, err := hs.ValidateRedirectTo(v); err == nil {
@@ -403,10 +403,13 @@ func (hs *HTTPServer) redirectURLWithErrorCookie(c *contextmodel.ReqContext, err
 }
 
 func (hs *HTTPServer) samlEnabled(ctx context.Context) bool {
-	return hs.federation != nil || hs.authnService.IsClientEnabled(ctx, authn.ClientSAML)
+	return (hs.federation != nil && hs.federation.Policy().Enabled) || hs.authnService.IsClientEnabled(ctx, authn.ClientSAML)
 }
 
 func (hs *HTTPServer) samlName(ctx context.Context) string {
+	if hs.federation != nil {
+		return hs.federation.Policy().Name
+	}
 	config, ok := hs.authnService.GetClientConfig(ctx, authn.ClientSAML)
 	if !ok {
 		return ""

@@ -12,8 +12,8 @@ Use one Grafana replica with the default SQLite database and organization 1.
 Keep the original local server administrator. SCIM does not adopt local identities,
 grant server administration or create passwords. Each target is an independent
 directory for one group UUID. Add targets to configure additional teams.
-The active admin grant takes precedence over viewer access. Use only one
-non-admin role when combining grants. A group rename updates its team.
+The highest enabled group role takes precedence over lower grants. A
+group rename updates its team.
 A Keycloak group rename also requires updating group filters and the configured
 SAML group path. Provisioning new unrelated groups requires explicit configuration.
 
@@ -58,3 +58,52 @@ Run `CGO_ENABLED=0 go test -tags oss ./pkg/services/federation` and
 `CGO_ENABLED=0 go build -tags oss ./pkg/cmd/grafana` from the repository root.
 Use the matching OSS release frontend and set main.version, main.commit,
 main.buildBranch and main.buildstamp at link time. No Enterprise modules are needed.
+
+## Administration
+
+The image must include this fork's conf/defaults.ini. In grafana.ini use
+
+```ini
+[auth.federation]
+config_file = /etc/federation/config.json
+saml_enabled = true
+auto_login = true
+display_name = Keycloak
+request_timeout_seconds = 300
+scim_group_roles = {}
+```
+
+The same keys work with the GF_AUTH_FEDERATION_ environment prefix.
+OSS_FEDERATION_CONFIG is the fallback for config_file. Mount the secret
+separately. Never put credentials in a policy or Terraform variable for that
+policy. The file pins the IdP, SP key pair, service URLs, group identifiers,
+maximum roles and SCIM tokens. Changing the pins requires a coordinated
+deployment. The management API cannot change them.
+
+Open Administration → General → SAML and SCIM or /admin/federation.
+The original local administrator and provisioned administrators with a
+linked SAML session can change policy. Lowering the last administrator
+grant may require local recovery. Only new sign-ins are gated by saml_enabled.
+Disabling automatic login leaves the manual sign-in button available.
+Request timeouts must be 60–600 seconds. Single logout remains available.
+
+SCIM keeps processing deprovisioning. Map a pinned group name to Disabled,
+Viewer, Editor or Admin at or below its maximum. Omitted groups receive
+their pinned maximum. A disabled grant removes access through that group.
+The highest remaining role wins. Role changes revoke affected sessions.
+The native API and UI share one complete override in the Grafana database.
+A saved override survives restarts and takes precedence over the INI file.
+Restoring defaults can also restore access, so review the group limits.
+
+| Request | Behavior |
+|---|---|
+| GET /api/admin/federation | Effective five-field JSON policy and ETag |
+| GET /api/admin/federation/status | Policy, file defaults, endpoints, certificate expiry, group counts and limits |
+| PUT /api/admin/federation | Replace the entire policy with validated JSON |
+| DELETE /api/admin/federation | Remove the override and reapply file defaults |
+
+Send X-Grafana-Federation with value 1 on writes and Content-Type
+application/json on PUT. To protect concurrent edits send the ETag from
+GET as If-Match. A stale edit returns HTTP 412. The browser does this
+automatically. Use one writer for automated updates. The [Terraform module](../../../terraform/federation)
+uses the same policy endpoint. Neither API returns credentials.

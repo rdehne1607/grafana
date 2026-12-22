@@ -72,7 +72,7 @@ func newSP(c Config) (*saml.ServiceProvider, error) {
 	}
 	return sp, nil
 }
-func Start(ctx context.Context, file, root string, db Database, kv KV, apply Apply, revoke Revoke) (*Server, error) {
+func Start(ctx context.Context, file, root string, db Database, kv KV, apply Apply, revoke Revoke, defaults Policy) (*Server, error) {
 	var cfg Config
 	raw, e := os.ReadFile(file)
 	if e != nil || json.Unmarshal(raw, &cfg) != nil || cfg.Origin+"/" != root {
@@ -87,7 +87,7 @@ func Start(ctx context.Context, file, root string, db Database, kv KV, apply App
 	if e != nil {
 		return nil, e
 	}
-	if _, e = store.load(ctx); e != nil {
+	if e = store.initialize(ctx, defaults); e != nil {
 		return nil, e
 	}
 	h, e = internal(sp, cfg.Targets[0].BaseURL, h, revoke)
@@ -109,6 +109,11 @@ func random() string {
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 func (s *Server) Begin(w http.ResponseWriter, r *http.Request, dest string) {
+	policy := s.Policy()
+	if !policy.Enabled {
+		http.Error(w, "SAML sign-in is disabled", 403)
+		return
+	}
 	req, e := s.sp.MakeAuthenticationRequest(s.sp.GetSSOBindingLocation(saml.HTTPRedirectBinding), saml.HTTPRedirectBinding, saml.HTTPPostBinding)
 	if e != nil {
 		http.Error(w, "SAML unavailable", 503)
@@ -120,11 +125,11 @@ func (s *Server) Begin(w http.ResponseWriter, r *http.Request, dest string) {
 		http.Error(w, "SAML redirect unavailable", 503)
 		return
 	}
-	if !s.remember(state, request{req.ID, secret, dest, time.Now().Add(5 * time.Minute)}) {
+	if !s.remember(state, request{req.ID, secret, dest, time.Now().Add(time.Duration(policy.Timeout) * time.Second)}) {
 		http.Error(w, "Try again later", 429)
 		return
 	}
-	http.SetCookie(w, &http.Cookie{Name: cookie, Value: secret, Path: "/", MaxAge: 300, Secure: true, HttpOnly: true, SameSite: http.SameSiteNoneMode})
+	http.SetCookie(w, &http.Cookie{Name: cookie, Value: secret, Path: "/", MaxAge: policy.Timeout, Secure: true, HttpOnly: true, SameSite: http.SameSiteNoneMode})
 	w.Header().Set("Cache-Control", "no-store")
 	http.Redirect(w, r, u.String(), 302)
 }

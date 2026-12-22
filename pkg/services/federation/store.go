@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 )
@@ -43,8 +44,9 @@ type Bindings struct {
 	Users, Teams map[string]Ref
 }
 type snapshot struct {
-	Directories map[string]*state
-	Native      Bindings
+	Applied, Override *Policy
+	Directories       map[string]*state
+	Native            Bindings
 }
 type Apply func(context.Context, Projection, Projection, *Bindings) error
 type Database interface {
@@ -55,6 +57,8 @@ type KV interface {
 	Set(context.Context, int64, string, string, string) error
 }
 type Store struct {
+	defaults Policy
+	policy   atomic.Pointer[Policy]
 	database Database
 	kv       KV
 	targets  []Target
@@ -102,12 +106,12 @@ func (s *snapshot) project(targets []Target) Projection {
 			p.Teams[t.GroupID] = team
 		}
 		for id, u := range d.Users {
-			active := u.Data["active"] == true && g != nil && contains(g.Data["members"], id)
+			active := t.Role != "Disabled" && u.Data["active"] == true && g != nil && contains(g.Data["members"], id)
 			if active {
 				team.Members[id] = true
 			}
 			old, exists := p.Users[id]
-			if exists && (!active || old.Active && old.Role == "Admin") {
+			if exists && (!active || old.Active && rank(old.Role) >= rank(t.Role)) {
 				continue
 			}
 			user := profile(u)
@@ -125,7 +129,7 @@ func (s *Store) load(ctx context.Context) (*snapshot, error) {
 	if err != nil {
 		return nil, err
 	}
-	doc := snapshot{map[string]*state{}, Bindings{map[string]Ref{}, map[string]Ref{}}}
+	doc := snapshot{Directories: map[string]*state{}, Native: Bindings{map[string]Ref{}, map[string]Ref{}}}
 	if found {
 		if err = json.Unmarshal([]byte(data), &doc); err != nil {
 			return nil, err
@@ -159,23 +163,31 @@ func (s *Store) transaction(t Target) func(context.Context, bool, func(*state) e
 			if err != nil {
 				return err
 			}
-			before := doc.project(s.targets)
-			if err = fn(doc.Directories[t.GroupID]); err != nil || !write {
-				return err
-			}
-			if err = s.apply(ctx, before, doc.project(s.targets), &doc.Native); err != nil {
-				return err
-			}
-			data, err := json.Marshal(doc)
+			targets, err := s.current().targets(s.targets)
 			if err != nil {
 				return err
 			}
-			if len(data) > 4<<20 {
-				return errors.New("directory size limit")
+			before := doc.project(targets)
+			if err = fn(doc.Directories[t.GroupID]); err != nil || !write {
+				return err
 			}
-			return s.kv.Set(ctx, 1, "oss-federation", "directory", string(data))
+			if err = s.apply(ctx, before, doc.project(targets), &doc.Native); err != nil {
+				return err
+			}
+			return s.save(ctx, doc)
 		})
 	}
+}
+
+func (s *Store) save(ctx context.Context, doc *snapshot) error {
+	data, err := json.Marshal(doc)
+	if err != nil {
+		return err
+	}
+	if len(data) > 4<<20 {
+		return errors.New("directory size limit")
+	}
+	return s.kv.Set(ctx, 1, "oss-federation", "directory", string(data))
 }
 
 // Serialize session creation with offboarding. The SAML assertion must independently
@@ -187,10 +199,18 @@ func (s *Store) authorize(ctx context.Context, id string, groups []string, login
 	if err != nil {
 		return err
 	}
-	p := doc.project(s.targets)
+	policy := s.current()
+	if !policy.Enabled {
+		return errors.New("SAML sign-in is disabled")
+	}
+	targets, err := policy.targets(s.targets)
+	if err != nil {
+		return err
+	}
+	p := doc.project(targets)
 	u := p.Users[id]
 	ref := doc.Native.Users[id]
-	for _, t := range s.targets {
+	for _, t := range targets {
 		if u.Active && ref.ID > 0 && t.Role == u.Role && p.Teams[t.GroupID].Members[id] && slices.Contains(groups, "/"+t.GroupName) {
 			return login(ref, u)
 		}

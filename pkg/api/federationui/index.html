@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SAML and SCIM · Grafana</title>
+<link rel="stylesheet" href="/admin/federation/app.css">
+<script defer src="/admin/federation/app.js"></script>
+</head>
+<body>
+<nav><a href="/">Grafana</a> / <a href="/admin/general">Administration</a> / SAML and SCIM</nav>
+<main>
+<header><h1>SAML and SCIM</h1><strong id="source">Loading settings</strong></header>
+<p>Keycloak manages users and membership. These settings control sign-in and access to Grafana.</p>
+<form id="policy">
+<fieldset disabled>
+<section><h2>Single sign-on</h2>
+<label><input type="checkbox" id="enabled"> Allow new SAML sign-ins</label>
+<label><input type="checkbox" id="auto"> Redirect to Keycloak automatically</label>
+<div class="columns">
+<label>Sign-in button name<input id="name" maxlength="64" required></label>
+<label>Request timeout in seconds<input id="timeout" type="number" min="60" max="600" required></label>
+</div>
+<p>Signed single logout remains active in both directions. The timeout applies to new sign-in attempts.</p>
+</section>
+<section><h2>SCIM group access</h2>
+<p>Role changes apply to current members and end affected sessions. Disabled groups continue to receive directory updates. The highest active role wins.</p>
+<div class="table"><table>
+<thead><tr><th>Group</th><th>Members</th><th>Maximum role</th><th>Granted role</th></tr></thead>
+<tbody id="groups"></tbody>
+</table></div>
+</section>
+<details><summary>Connection details</summary><dl id="endpoints"></dl>
+<p>The deployment manages trust settings, credentials and role limits.</p></details>
+<div class="actions">
+<button type="submit" id="save">Save changes</button>
+<button type="button" id="reset">Restore file defaults</button>
+<button type="button" id="reload">Reload</button>
+</div>
+</fieldset>
+</form>
+<p role="status" aria-live="polite" id="message"></p>
+</main>
+</body></html>

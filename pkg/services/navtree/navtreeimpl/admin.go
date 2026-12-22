@@ -2,6 +2,7 @@ package navtreeimpl
 
 import (
 	authlib "github.com/grafana/authlib/types"
+	"os"
 
 	"github.com/grafana/grafana/pkg/login/social"
 	ac "github.com/grafana/grafana/pkg/services/accesscontrol"
@@ -65,6 +66,10 @@ func (s *ServiceImpl) getAdminNode(c *contextmodel.ReqContext) (*navtree.NavLink
 		})
 	}
 
+	if (c.IsGrafanaAdmin || (c.OrgID == 1 && c.HasRole(authlib.RoleAdmin) && c.GetAuthenticatedBy() == "auth.saml")) &&
+		(os.Getenv("OSS_FEDERATION_CONFIG") != "" || (s.cfg.Raw != nil && s.cfg.Raw.Section("auth.federation").Key("config_file").String() != "")) {
+		generalNodeLinks = append(generalNodeLinks, &navtree.NavLink{Id: "oss-federation", Text: "SAML and SCIM", SubTitle: "Manage single sign-on and provisioned access", Icon: "shield", Url: s.cfg.AppURL + "admin/federation", Target: "_blank"})
+	}
 	generalNode := &navtree.NavLink{
 		Text:     "General",
 		SubTitle: "Manage default preferences and settings across Grafana",

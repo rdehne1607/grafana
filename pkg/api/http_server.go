@@ -474,8 +474,17 @@ func (hs *HTTPServer) Run(ctx context.Context) error {
 	watchesCtx, endWatches := context.WithCancel(context.Background())
 	defer endWatches()
 	var handler http.Handler = hs.web
-	if path := os.Getenv("OSS_FEDERATION_CONFIG"); path != "" {
-		service, err := federation.Start(ctx, path, hs.Cfg.AppURL, hs.SQLStore, hs.kvStore, hs.applyDirectory, hs.revokeFederatedSession)
+	section := hs.Cfg.SectionWithEnvOverrides("auth.federation")
+	path := section.Key("config_file").String()
+	if path == "" {
+		path = os.Getenv("OSS_FEDERATION_CONFIG")
+	}
+	if path != "" {
+		defaults, err := federation.ParseDefaults(func(k string) string { return section.Key(k).String() })
+		if err != nil {
+			return err
+		}
+		service, err := federation.Start(ctx, path, hs.Cfg.AppURL, hs.SQLStore, hs.kvStore, hs.applyDirectory, hs.revokeFederatedSession, defaults)
 		if err != nil {
 			return err
 		}
